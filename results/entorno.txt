@@ -1,0 +1,11 @@
+Sistema operativo : Windows 10 (10.0.19045)
+CPU               : Name=AMD Ryzen 5 4500 6-Core Processor
+Nucleos fisicos   : NumberOfCores=6
+Nucleos logicos   : 12
+RAM total         : TotalPhysicalMemory=17067741184
+Python            : 3.11.6
+NumPy             : 2.4.6
+SciPy             : 1.17.1
+NetworkX          : 3.6.1
+Matplotlib        : 3.11.1
+Pandas            : 3.0.3

@@ -1,0 +1,536 @@
+% Informe Final — compilar con pdflatex (Overleaf: motor pdfLaTeX)
+% Mantiene el formato del Informe de Avance 1.
+\documentclass[11pt,letterpaper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-tabla]{babel}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{hyperref}
+\usepackage{float}
+
+\title{Evaluaci\'on Experimental del Algoritmo Evolutivo Guiado por Redes
+Erd\H{o}s--R\'enyi sobre Benchmarks de la Universidad de Waterloo (TSP)\\
+\large Informe Final}
+\author{Kevin Ariel Ram\'irez Amaya}
+\date{Julio de 2026}
+
+\begin{document}
+\maketitle
+
+% =====================================================================
+\begin{abstract}
+Se eval\'ua experimentalmente el algoritmo evolutivo guiado por redes
+complejas de Erd\H{o}s--R\'enyi propuesto por Bucheli, Solarte y Ordo\~nez
+(2024) sobre cinco instancias reales de los \emph{National TSPs} de la
+Universidad de Waterloo (29 a 929 ciudades), con \'optimos conocidos, en
+lugar de las ciudades aleatorias del estudio original. Se ejecutaron 1.050
+corridas (3 algoritmos, barrido del par\'ametro de conectividad
+$p \in \{0.1,\dots,0.9\}$, 30 semillas por configuraci\'on) con los
+par\'ametros del paper. El ordenamiento reportado por los autores se
+reproduce en todas las escalas: Erd\H{o}s--R\'enyi super\'o al algoritmo
+tradicional en m\'as de 100 puntos porcentuales de gap promedio y a la
+variante Watts--Strogatz en 18--26 puntos, con significancia estad\'istica
+(Mann--Whitney~U, correcci\'on de Holm, $p<10^{-7}$ en las diez
+comparaciones). Sin embargo, la m\'etrica de gap respecto al \'optimo real
+(ausente en el estudio original) muestra que con 100 iteraciones
+ninguna variante es competitiva en t\'erminos absolutos: el gap promedio del
+mejor algoritmo crece de 59\% (29 ciudades) a m\'as de 2.100\% (929
+ciudades). El barrido de $p$ indica que la elecci\'on $p=0.5$ del paper es
+razonable pero no \'optima en sentido estricto: solo la red m\'as rala
+($p=0.1$) resulta significativamente peor, y \'unicamente en las instancias
+grandes. El costo computacional de la red es despreciable frente a la
+evaluaci\'on de fitness, confirmando lo afirmado por los autores.
+\end{abstract}
+
+% =====================================================================
+\section{Introducci\'on}
+
+El Problema del Vendedor Viajero (TSP) consiste en encontrar la ruta m\'as
+corta que visite un conjunto de ciudades exactamente una vez y regrese al
+punto de partida. Al ser NP-duro, en instancias grandes se recurre a
+metaheur\'isticas como los algoritmos evolutivos, que producen soluciones
+aproximadas de buena calidad en tiempos razonables.
+
+Bucheli, Solarte y Ordo\~nez~\cite{bucheli2024} propusieron un algoritmo
+evolutivo en el que la poblaci\'on se organiza sobre una red compleja de
+Erd\H{o}s--R\'enyi~\cite{erdos1960}: cada individuo ocupa un nodo del grafo y
+solo puede cruzarse con sus vecinos en la red. Seg\'un sus experimentos, esta
+estructura acelera la convergencia frente al algoritmo tradicional y a una
+variante guiada por redes de Watts--Strogatz~\cite{watts1998,llanos2022}. Sin
+embargo, su evaluaci\'on us\'o instancias con coordenadas \emph{generadas
+aleatoriamente}, sin \'optimos conocidos, lo que impide medir qu\'e tan cerca
+del \'optimo real quedan las soluciones.
+
+\textbf{Pregunta de investigaci\'on:} ?`se sostienen los resultados de Bucheli
+et al.\ (2024) al evaluar sobre benchmarks est\'andar con \'optimos conocidos?
+
+\textbf{Contribuciones:}
+\begin{enumerate}
+  \item Integraci\'on del pipeline TSPLIB del Informe de Avance~1 (parser
+        $\rightarrow$ matriz de distancias EUC\_2D) con los tres algoritmos
+        del paper, unificados y con semillas controladas.
+  \item Evaluaci\'on sobre cinco National TSPs de Waterloo con \emph{gap
+        porcentual respecto al \'optimo real}, m\'etrica ausente en el
+        estudio original.
+  \item Barrido del par\'ametro de conectividad $p$ de la red
+        Erd\H{o}s--R\'enyi ($p \in \{0.1, 0.3, 0.5, 0.7, 0.9\}$), que el
+        paper fija en $0.5$ sin justificaci\'on experimental.
+  \item C\'odigo, datos y resultados completamente reproducibles
+        (repositorio con instrucciones de un solo comando por etapa).
+\end{enumerate}
+
+% =====================================================================
+\section{Marco de referencia}
+
+\textbf{TSP y algoritmos evolutivos.} Un individuo es una permutaci\'on de
+las $N$ ciudades; su \emph{fitness} es la longitud total del tour (incluido
+el tramo de cierre). El algoritmo evolutivo tradicional evoluciona una
+poblaci\'on mediante selecci\'on por ruleta con elitismo, cruce ordenado
+(\emph{order-based crossover}) y mutaci\'on por intercambio.
+
+\textbf{Redes complejas como estructura de poblaci\'on.} En los modelos
+guiados por red, cada individuo se asigna a un nodo de un grafo de $n=100$
+nodos y solo se recombina con sus vecinos: se elige el vecino de mejor
+fitness, el hijo se muta y \emph{reemplaza al padre solo si lo mejora};
+adem\'as, en cada generaci\'on las aristas se reconfiguran aleatoriamente con
+probabilidad $0.3$ (\emph{rewiring}). La variante de
+Llanos-Mosquera et al.~\cite{llanos2022} usa una red de mundo peque\~no de
+Watts--Strogatz ($k=3$); la propuesta de Bucheli et al.\ usa un grafo
+aleatorio de Erd\H{o}s--R\'enyi $G(n,p)$ con $p=0.5$, donde cada par de nodos
+se conecta con probabilidad $p$. Un $p$ alto produce una red densa
+(selecci\'on casi global); un $p$ bajo, subpoblaciones casi aisladas.
+
+\textbf{Benchmarks de Waterloo.} Los \emph{National TSPs}~\cite{waterloo}
+son instancias EUC\_2D con distribuci\'on geogr\'afica real de ciudades y
+\'optimos publicados, calculados con la distancia euclidiana redondeada al
+entero m\'as cercano (convenci\'on TSPLIB~\cite{reinelt1991}).
+
+% =====================================================================
+\section{Metodolog\'ia}
+
+\subsection{Pipeline de datos (resumen del Informe 1)}
+
+El Informe de Avance 1 construy\'o el pipeline de preprocesamiento: parser
+TSPLIB (lectura de \texttt{NODE\_COORD\_SECTION}), validaci\'on visual de
+coordenadas y matriz de distancias EUC\_2D redondeada al entero m\'as
+cercano, serializada en \texttt{.npy}. La ciudad TSPLIB $i{+}1$ (numeraci\'on
+desde 1) ocupa el \'indice $i$ de la matriz (indexaci\'on desde 0); la
+convenci\'on se mantiene en algoritmos, rutas y figuras. El flujo completo es:
+
+\begin{center}
+\texttt{.tsp} $\rightarrow$ parser $\rightarrow$ \texttt{.npy}
+$\rightarrow$ algoritmo $\rightarrow$ CSV maestro $\rightarrow$ an\'alisis
+\end{center}
+
+\subsection{Modificaciones al c\'odigo base}
+
+Se audit\'o el c\'odigo p\'ublico del paper (notebooks
+\texttt{EnvNorm2023}, \texttt{SwBest2023} y \texttt{ErdosBest2023}) y se
+unific\'o en un solo m\'odulo, de modo que los tres modelos compartan
+exactamente la misma funci\'on de fitness, el mismo cruce y la misma
+mutaci\'on, y difieran \'unicamente en la selecci\'on/recombinaci\'on:
+
+\begin{enumerate}
+  \item \textbf{Carga de instancia:} funci\'on que carga el \texttt{.npy} y
+        valida que la matriz sea cuadrada, sim\'etrica y con diagonal cero.
+  \item \textbf{Fitness por lookup:} dada una permutaci\'on, suma
+        $M[r_i][r_{i+1}]$ para todos los tramos \emph{m\'as el tramo de
+        cierre} $M[r_{N-1}][r_0]$; costo $O(N)$ con lookups $O(1)$. El
+        original recalculaba la distancia euclidiana continua en cada
+        evaluaci\'on; la versi\'on integrada usa la matriz entera EUC\_2D
+        (la convenci\'on de los \'optimos de Waterloo).
+  \item \textbf{Instancia como par\'ametro} del bucle experimental (habilita
+        la ejecuci\'on por lotes).
+  \item \textbf{Semilla controlada} de \texttt{random} y de la generaci\'on
+        del grafo en NetworkX: dos corridas con la misma semilla producen
+        exactamente el mismo resultado (verificado por prueba autom\'atica).
+  \item \textbf{Logging por iteraci\'on} en CSV: \texttt{instancia,
+        algoritmo, semilla, p\_erdos, iteracion, mejor\_fitness,
+        fitness\_promedio, tiempo\_acum}; al final, mejor ruta (validada como
+        permutaci\'on), tiempo total y par\'ametros.
+\end{enumerate}
+
+Dos optimizaciones sem\'anticamente neutras (mismos resultados, menor
+tiempo): el fitness de cada individuo se cachea y solo se recalcula al
+reemplazarlo, y la pertenencia en el cruce usa un conjunto en vez de una
+b\'usqueda lineal.
+
+\textbf{Discrepancias c\'odigo--paper encontradas} (detalle en
+\texttt{audit/A2\_auditoria\_codigo\_base.md}): (i) el paper declara mutaci\'on
+$0.1$ pero el c\'odigo usa $0.01$ (se adopta $0.1$, el valor declarado);
+(ii) el paper describe selecci\'on por ruleta entre vecinos, pero el c\'odigo
+elige determin\'isticamente al mejor vecino (se adopta el c\'odigo);
+(iii) \texttt{G.add\_edge(j, mejor\_vecino)} al mejorar el hijo es un no-op
+(la arista ya existe), de modo que la ``creaci\'on de nuevos enlaces'' descrita
+en el paper no ocurre: la dinamicidad real de la red proviene solo del
+rewiring; (iv) el rewiring del c\'odigo asume poblaci\'on de 100 (valor
+quemado, se parametriz\'o); (v) el modelo tradicional muta tambi\'en a los
+elites, por lo que su curva de mejor fitness puede empeorar entre
+generaciones, a diferencia de los modelos de red (reemplazo ``solo si
+mejora'').
+
+\subsection{Dise\~no experimental}
+
+\begin{table}[H]
+\centering
+\caption{Factores del experimento.}
+\label{tab:factores}
+\begin{tabular}{lll}
+\toprule
+Factor & Valores & Justificaci\'on \\
+\midrule
+Instancia & WI29, DJ38, QA194, UY734, ZI929 & escala 29$\to$929, espeja 25$\to$1000 del paper \\
+Algoritmo & Tradicional, Watts--Strogatz, Erd\H{o}s--R\'enyi & los 3 del paper \\
+$p$ (solo ER) & 0.1, 0.3, 0.5, 0.7, 0.9 & barrido; el paper fija 0.5 \\
+Mutaci\'on & 0.1 & valor declarado en el paper \\
+Semillas & 30 por configuraci\'on (0--29) & est\'andar m\'inimo en metaheur\'isticas \\
+Iteraciones & 100 & fidelidad al paper \\
+Poblaci\'on & 100 & fidelidad al paper \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Total: $5 \times 30 \times (2 + 5) = 1050$ corridas. El presupuesto de
+c\'omputo estimado a partir de los smoke tests ($\sim$52 min) result\'o
+viable, por lo que no se aplic\'o ning\'un recorte de la malla.
+\textbf{Criterio de parada:} 100 iteraciones fijas para la comparaci\'on
+principal (comparabilidad con el paper), m\'as un experimento adicional de
+largo plazo (QA194, 1000 iteraciones, 10 semillas, los 3 algoritmos) para
+mostrar el comportamiento asint\'otico.
+
+\textbf{Hardware y software:} AMD Ryzen~5~4500 (6 n\'ucleos f\'isicos, 12
+l\'ogicos), 16\,GB RAM, Windows~10 Pro 19045; Python 3.11.6, NumPy 2.4.6,
+SciPy 1.17.1, NetworkX 3.6.1, Matplotlib 3.11.1, Pandas 3.0.3
+(versiones congeladas en \texttt{requirements.txt}).
+
+\subsection{M\'etricas y pruebas estad\'isticas (definidas a priori)}
+
+\begin{itemize}
+  \item \textbf{Mejor fitness final}: m\'inimo, promedio y desviaci\'on
+        est\'andar sobre las 30 semillas.
+  \item \textbf{Gap porcentual}:
+        $\text{gap} = 100 \times (\text{fitness} - \text{\'optimo}) /
+        \text{\'optimo}$, reportado como promedio $\pm$ desviaci\'on.
+  \item \textbf{Velocidad de convergencia}: iteraci\'on en la que cada
+        corrida alcanza el 95\% de su mejora total; complementariamente,
+        fitness promedio en las iteraciones 25, 50 y 100.
+  \item \textbf{Tiempo de CPU} promedio por corrida.
+  \item \textbf{Pruebas}: al no poder asumirse normalidad, comparaciones por
+        pares con Mann--Whitney~U bilateral (ER $p{=}0.5$ vs.\ tradicional y
+        vs.\ WS, por instancia) con correcci\'on de Holm; efecto de $p$ con
+        Kruskal--Wallis por instancia, seguido de pares con Holm si resulta
+        significativo; $\alpha = 0.05$. Como tama\~no del efecto se reporta
+        la diferencia de gap promedio en puntos porcentuales
+        \cite{derrac2011}.
+\end{itemize}
+
+% =====================================================================
+\section{Resultados}
+
+Los resultados se presentan en el orden de las cuatro preguntas del
+an\'alisis. La Tabla~\ref{tab:instancias} resume las instancias y la
+Tabla~\ref{tab:maestra} los resultados agregados.
+
+\begin{table}[H]
+\centering
+\caption{Instancias evaluadas (fuente: p\'agina oficial de cada instancia,
+Universidad de Waterloo~\cite{waterloo}).}
+\label{tab:instancias}
+\begin{tabular}{lllr}
+\toprule
+Instancia & Pa\'is & $N$ & \'Optimo \\
+\midrule
+WI29  & Sahara Occidental & 29  & 27.603 \\
+DJ38  & Yibuti            & 38  & 6.656 \\
+QA194 & Catar             & 194 & 9.352 \\
+UY734 & Uruguay           & 734 & 79.114 \\
+ZI929 & Zimbabue          & 929 & 95.345 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Tabla maestra de resultados: mejor y promedio $\pm$ desviaci\'on del
+fitness final, gap porcentual, tiempo promedio por corrida y p-valor
+(Mann--Whitney~U con correcci\'on de Holm) de ER($p{=}0.5$) frente al
+tradicional; 30 semillas por celda, 100 iteraciones.}
+\label{tab:maestra}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llrrrrr}
+\toprule
+Instancia & Algoritmo & Mejor & Promedio $\pm$ desv. & Gap (\%) & Tiempo (s) & $p$ vs.\ trad. \\
+\midrule
+WI29  & Tradicional     & 69.552 & 75.859 $\pm$ 3.645 & 174,8 $\pm$ 13,2 & 0,22 & --- \\
+WI29  & Watts--Strogatz & 44.530 & 49.023 $\pm$ 2.289 & 77,6 $\pm$ 8,3   & 0,20 & --- \\
+WI29  & Erd\H{o}s--R\'enyi & 39.459 & 43.942 $\pm$ 2.250 & 59,2 $\pm$ 8,2 & 0,27 & $3{,}0\times10^{-10}$ \\
+DJ38  & Tradicional     & 19.676 & 21.094 $\pm$ 674   & 216,9 $\pm$ 10,1 & 0,23 & --- \\
+DJ38  & Watts--Strogatz & 14.863 & 15.953 $\pm$ 540   & 139,7 $\pm$ 8,1  & 0,20 & --- \\
+DJ38  & Erd\H{o}s--R\'enyi & 12.458 & 14.388 $\pm$ 723 & 116,2 $\pm$ 10,9 & 0,28 & $3{,}0\times10^{-10}$ \\
+QA194 & Tradicional     & 78.986 & 81.960 $\pm$ 1.367 & 776,4 $\pm$ 14,6 & 0,53 & --- \\
+QA194 & Watts--Strogatz & 72.805 & 74.136 $\pm$ 865   & 692,7 $\pm$ 9,2  & 0,45 & --- \\
+QA194 & Erd\H{o}s--R\'enyi & 70.309 & 72.130 $\pm$ 868 & 671,3 $\pm$ 9,3  & 0,59 & $3{,}0\times10^{-10}$ \\
+UY734 & Tradicional     & 1.525.764 & 1.549.443 $\pm$ 8.938 & 1.858,5 $\pm$ 11,3 & 1,87 & --- \\
+UY734 & Watts--Strogatz & 1.467.987 & 1.486.172 $\pm$ 8.043 & 1.778,5 $\pm$ 10,2 & 1,54 & --- \\
+UY734 & Erd\H{o}s--R\'enyi & 1.446.698 & 1.469.585 $\pm$ 9.972 & 1.757,6 $\pm$ 12,6 & 1,87 & $3{,}0\times10^{-10}$ \\
+ZI929 & Tradicional     & 2.181.001 & 2.240.667 $\pm$ 17.183 & 2.250,1 $\pm$ 18,0 & 2,29 & --- \\
+ZI929 & Watts--Strogatz & 2.121.348 & 2.144.837 $\pm$ 10.084 & 2.149,6 $\pm$ 10,6 & 1,95 & --- \\
+ZI929 & Erd\H{o}s--R\'enyi & 2.083.461 & 2.120.157 $\pm$ 12.106 & 2.123,7 $\pm$ 12,7 & 2,30 & $3{,}0\times10^{-10}$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\subsection{?`Se reproduce la conclusi\'on del paper?}
+
+S\'i, en todas las escalas. La Figura~\ref{fig:convergencia} muestra las
+curvas de convergencia promedio con la convenci\'on de colores del paper
+(azul tradicional, amarillo WS, rojo ER): en las cinco instancias ER converge
+por debajo de WS y ambos superan ampliamente al tradicional, replicando la
+Fig.~4 de Bucheli et al. Los boxplots del gap (Figura~\ref{fig:gap}) y la
+Tabla~\ref{tab:maestra} cuantifican la ventaja: ER reduce el gap promedio en
+100,8--126,4 puntos porcentuales frente al tradicional y en 18,4--25,9 puntos
+frente a WS. Las diez comparaciones por pares son significativas tras la
+correcci\'on de Holm ($p<6{,}6\times10^{-8}$ en todos los casos); frente al
+tradicional el estad\'istico $U=0$ en las cinco instancias, es decir,
+\emph{ninguna} corrida del tradicional super\'o siquiera a la peor corrida de
+ER. En velocidad de convergencia, ER alcanza el 95\% de su mejora total hacia
+la iteraci\'on 54--65 y sigue mejorando al corte; el tradicional se estanca
+oscilando desde la iteraci\'on $\sim$5--8.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{../figures/fig1_convergencia.png}
+\caption{Convergencia promedio del mejor fitness (30 semillas, banda $\pm 1$
+desviaci\'on est\'andar) por instancia. An\'aloga a la Fig.~4 del paper, con
+la l\'inea del \'optimo real a\~nadida.}
+\label{fig:convergencia}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{../figures/fig3_boxplots_gap.png}
+\caption{Gap porcentual respecto al \'optimo de Waterloo por algoritmo y por
+instancia (30 semillas). Esta m\'etrica no existe en el paper original.}
+\label{fig:gap}
+\end{figure}
+
+\subsection{?`Qu\'e tan lejos del \'optimo quedan?}
+
+Lejos, y la distancia crece fuertemente con $N$: el gap promedio del mejor
+algoritmo pasa de 59,2\% (WI29) a 2.123,7\% (ZI929). La mejor corrida
+individual del experimento (WI29, ER, semilla 14) qued\'o a 43,0\% del
+\'optimo (39.459 vs.\ 27.603); la Figura~\ref{fig:tour} la muestra sobre el
+mapa: a\'un presenta cruces evidentes. El experimento de largo plazo
+(Figura~\ref{fig:largo}) confirma que el margen no se cierra con m\'as
+presupuesto: en QA194, ER mejora solo de $\sim$72.500 (iteraci\'on 100) a
+$\sim$70.200 (iteraci\'on 1.000) frente a un \'optimo de 9.352, WS lo alcanza
+($\sim$70.600) y el tradicional empeora (82.200 $\to$ 83.000). La
+comparaci\'on \emph{entre} algoritmos es v\'alida, pero ninguna variante es
+competitiva en calidad absoluta.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.72\textwidth]{../figures/fig5_mejor_tour_wi29.png}
+\caption{Mejor tour encontrado en todo el experimento para WI29 (ER
+$p{=}0.5$, semilla 14, longitud 39.459; gap 43,0\%). El tour \'optimo oficial
+puede verse en la p\'agina de Waterloo (\texttt{data/witour.gif}).}
+\label{fig:tour}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\textwidth]{../figures/fig6_largo_plazo_qa194.png}
+\caption{QA194 con 1.000 iteraciones (10 semillas): el gap no se cierra;
+WS alcanza a ER en el largo plazo y el tradicional se estanca.}
+\label{fig:largo}
+\end{figure}
+
+\subsection{?`Es $p=0.5$ la mejor elecci\'on?}
+
+Es razonable, pero no \'optima en sentido estricto
+(Figura~\ref{fig:efectop}). Kruskal--Wallis sobre los cinco valores de $p$ no
+detecta efecto en WI29 ($p=0{,}053$), DJ38 ($p=0{,}281$) ni QA194
+($p=0{,}486$); s\'i lo detecta en UY734 ($H=16{,}93$, $p=0{,}0020$) y ZI929
+($H=13{,}54$, $p=0{,}0089$). Las comparaciones por pares con Holm atribuyen
+el efecto \'integramente a $p=0{,}1$: la red m\'as rala es peor que las
+densas (UY734: $p{=}0{,}1$ vs.\ $0{,}5$, $p_{\mathrm{Holm}}=0{,}004$, y vs.\
+$0{,}7$, $p_{\mathrm{Holm}}=0{,}035$; ZI929: $p{=}0{,}1$ vs.\ $0{,}3$,
+$p_{\mathrm{Holm}}=0{,}021$, y vs.\ $0{,}9$, $p_{\mathrm{Holm}}=0{,}027$).
+Entre $p \geq 0{,}3$ ninguna diferencia sobrevive la correcci\'on. En
+t\'erminos de densidad de red: basta con alejarse del r\'egimen casi
+fragmentado (grado promedio $\sim$10 con $p=0{,}1$); una vez bien conectada,
+densificar hacia la selecci\'on casi global ($p=0{,}9$) ni ayuda ni estorba.
+La elecci\'on del paper queda validada a posteriori, aunque $p=0{,}3$
+producir\'ia resultados indistinguibles.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{../figures/fig4_efecto_p.png}
+\caption{Gap final vs.\ par\'ametro de conectividad $p$ del grafo
+Erd\H{o}s--R\'enyi, por instancia (30 semillas por valor).}
+\label{fig:efectop}
+\end{figure}
+
+\subsection{?`Es despreciable el costo de la red?}
+
+S\'i, y cada vez m\'as al crecer $N$ (Figura~\ref{fig:tiempo}). El sobrecosto
+de ER frente al tradicional es de $\sim$0,05\,s por corrida en WI29
+($\sim$25\% relativo) pero desaparece en las instancias grandes (UY734:
+1,87\,s vs.\ 1,87\,s; ZI929: 2,30\,s vs.\ 2,29\,s), porque el t\'ermino
+dominante es la evaluaci\'on $O(N)$ del fitness y no la consulta de la red,
+cuyo costo depende solo del tama\~no de poblaci\'on (fijo en 100). WS es
+sistem\'aticamente el m\'as r\'apido (red de grado $\sim$3, menos vecinos que
+examinar). Se confirma la afirmaci\'on del paper.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\textwidth]{../figures/fig2_fitness_vs_tiempo.png}
+\caption{Fitness final promedio vs.\ tiempo de CPU promedio por corrida
+(escalas logar\'itmicas), un punto por instancia y algoritmo. An\'aloga a la
+Fig.~5 del paper.}
+\label{fig:tiempo}
+\end{figure}
+
+% =====================================================================
+\section{Discusi\'on}
+
+\textbf{Coincidencias con el paper.} La conclusi\'on central de Bucheli et
+al.\ se sostiene sobre benchmarks reales: la estructura de red
+Erd\H{o}s--R\'enyi acelera la convergencia y mejora la calidad final frente
+al tradicional y a Watts--Strogatz, con significancia estad\'istica en todas
+las escalas evaluadas, y su costo computacional es marginal.
+
+\textbf{Matices que el paper no pod\'ia ver.} (i) Con \'optimos conocidos,
+la ventaja de ER resulta \emph{relativa, no absoluta}: gaps de 59\% a
+2.124\% con 100 iteraciones, y el experimento largo muestra que WS converge
+al mismo nivel con presupuesto suficiente, la ventaja de ER es
+principalmente de \emph{velocidad}, no de l\'imite alcanzable. (ii) Gran
+parte de la ventaja sobre el ``tradicional'' se explica por una asimetr\'ia
+de dise\~no del c\'odigo original: los modelos de red usan reemplazo
+elitista ``solo si mejora'', mientras el tradicional muta tambi\'en a sus
+elites y por ello oscila sin retener sus mejores soluciones. La comparaci\'on
+ER vs.\ WS  (id\'enticos salvo el grafo) es la m\'as limpia, y ah\'i la
+ventaja de ER (18--26 puntos de gap) es real aunque mucho m\'as modesta.
+(iii) Las instancias reales forman cl\'usteres geogr\'aficos (costas,
+ciudades capitales), a diferencia de las nubes uniformes del paper; el
+ordenamiento se mantuvo pese a esa diferencia de distribuci\'on espacial.
+
+\textbf{Discrepancias c\'odigo--paper} (Secci\'on 3.2): mutaci\'on 0,01 en
+el c\'odigo vs.\ 0,1 declarada; selecci\'on determinista del mejor vecino
+vs.\ ruleta descrita; \texttt{add\_edge} sin efecto (la din\'amica real de la
+red proviene \'unicamente del rewiring); tama\~no de poblaci\'on quemado en
+el rewiring. Ninguna impide la r\'eplica, pero obligan a decisiones de
+interpretaci\'on que aqu\'i se documentaron y mantuvieron consistentes en los
+tres modelos.
+
+\textbf{Limitaciones.} Criterio de parada de 100 iteraciones (fiel al paper
+pero insuficiente para calidad absoluta); un solo operador de cruce y de
+mutaci\'on; no se compar\'o contra heur\'isticas especializadas
+(Lin--Kernighan, 2-opt), que resolver\'ian estas instancias con gaps de
+d\'ecimas de punto; tiempos absolutos no comparables con el paper por
+hardware y optimizaciones de implementaci\'on distintas (las comparaciones
+internas s\'i son consistentes).
+
+\textbf{Sobre el cronograma.} El proyecto acumul\'o retraso respecto al plan
+inicial del Informe 1; sin embargo, la inversi\'on en el pipeline de
+preprocesamiento pag\'o en la fase experimental: las 1.050 corridas
+completas tomaron $\sim$50 minutos gracias al fitness por lookup $O(1)$
+sobre las matrices precalculadas, y el dise\~no con checkpoint permiti\'o
+relanzar sin repetir trabajo.
+
+% =====================================================================
+\section{Conclusiones}
+
+\begin{enumerate}
+  \item \textbf{La propuesta de Bucheli et al.\ (2024) se replica sobre
+        benchmarks reales}: ER obtiene mejor fitness final que WS y que el
+        tradicional en las 5 instancias (29--929 ciudades), con
+        $p_{\mathrm{Holm}} < 7\times10^{-8}$ en las diez comparaciones y
+        separaci\'on completa de distribuciones frente al tradicional
+        ($U=0$).
+  \item \textbf{La ventaja es relativa, no absoluta}: con 100 iteraciones el
+        gap promedio de ER crece de 59\% a m\'as de 2.100\% al pasar de 29 a
+        929 ciudades, y con 1.000 iteraciones en QA194 sigue por encima de
+        650\%; adem\'as WS alcanza a ER en el largo plazo, de modo que la
+        aportaci\'on de la red ER es sobre todo velocidad de convergencia.
+  \item \textbf{$p=0.5$ no es una elecci\'on cr\'itica}: el efecto de $p$
+        solo es significativo en las instancias grandes (UY734, ZI929) y lo
+        causa exclusivamente la red casi fragmentada $p=0.1$; cualquier
+        $p \geq 0.3$ es estad\'isticamente indistinguible.
+  \item \textbf{El costo de la red es despreciable} en instancias reales:
+        $<1\%$ de sobrecosto frente al tradicional para $N \geq 734$.
+  \item \textbf{Trabajo futuro}: comparar contra heur\'isticas especializadas
+        (2-opt, Lin--Kernighan) y contra el GA tradicional con reemplazo
+        elitista equivalente (para aislar el efecto de la red del efecto del
+        reemplazo); explorar redes din\'amicas que se reconfiguran seg\'un el
+        progreso; extender a las instancias VLSI de Waterloo.
+\end{enumerate}
+
+% =====================================================================
+\begin{thebibliography}{9}
+
+\bibitem{bucheli2024} Bucheli, V.~A., Solarte~Pab\'on, O., \& Ordo\~nez,
+H.~A. (2024). Evolutionary algorithms guided by Erd\H{o}s--R\'enyi complex
+networks. \emph{PeerJ Computer Science}, 10:e1773.
+
+\bibitem{erdos1960} Erd\H{o}s, P., \& R\'enyi, A. (1960). On the evolution
+of random graphs. \emph{Publications of the Mathematical Institute of the
+Hungarian Academy of Sciences}, 5, 17--61.
+
+\bibitem{watts1998} Watts, D.~J., \& Strogatz, S.~H. (1998). Collective
+dynamics of `small-world' networks. \emph{Nature}, 393, 440--442.
+
+\bibitem{llanos2022} Llanos-Mosquera, J.~M., et al. (2022). Traveling
+salesman problem using an evolutionary algorithm guided by complex
+networks. (Trabajo previo citado por Bucheli et al., 2024).
+
+\bibitem{reinelt1991} Reinelt, G. (1991). TSPLIB --- A traveling salesman
+problem library. \emph{ORSA Journal on Computing}, 3(4), 376--384.
+
+\bibitem{waterloo} Universidad de Waterloo. National Traveling Salesman
+Problems. \url{https://www.math.uwaterloo.ca/tsp/world/countries.html}
+(consultado en julio de 2026).
+
+\bibitem{derrac2011} Derrac, J., Garc\'ia, S., Molina, D., \& Herrera, F.
+(2011). A practical tutorial on the use of nonparametric statistical tests
+as a methodology for comparing evolutionary and swarm intelligence
+algorithms. \emph{Swarm and Evolutionary Computation}, 1(1), 3--18.
+
+\end{thebibliography}
+
+% =====================================================================
+\appendix
+\section{Reproducibilidad}
+
+Todo el c\'odigo, los datos y los resultados est\'an en el repositorio del
+proyecto (etiqueta \texttt{v1.0-informe-final}). La tabla completa de
+resultados por semilla est\'a en
+\texttt{results/resultados\_maestro.csv} (106.050 filas: una por iteraci\'on
+de cada una de las 1.050 corridas) y las rutas finales en
+\texttt{results/rutas/}. Pasos de reproducci\'on (detallados en el
+\texttt{README.md}):
+
+\begin{enumerate}
+  \item Clonar el repositorio y crear el entorno:
+        \texttt{py -m venv .venv} y
+        \texttt{pip install -r requirements.txt} (versiones congeladas).
+  \item \texttt{python src/build\_matrices.py} --- matrices EUC\_2D desde los
+        \texttt{.tsp}.
+  \item \texttt{python src/test\_correctness.py} --- pruebas de
+        reproducibilidad y de correcci\'on del fitness.
+  \item \texttt{python experiments/run\_all.py} --- las 1.050 corridas
+        (reanudable por checkpoint; $\sim$50 min en el hardware indicado).
+  \item \texttt{python experiments/run\_long.py} --- experimento de 1.000
+        iteraciones.
+  \item \texttt{python experiments/analyze.py} --- m\'etricas, pruebas
+        estad\'isticas, figuras y tablas.
+\end{enumerate}
+
+La auditor\'ia completa del c\'odigo base del paper est\'a en
+\texttt{audit/auditoria\_codigo\_base.md}, y las decisiones de los smoke
+tests en \texttt{audit/smoke\_tests\_y\_decisiones.md}.
+
+\end{document}
